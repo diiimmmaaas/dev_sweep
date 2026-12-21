@@ -1,3 +1,4 @@
+import '../../scanner/smart.dart';
 import '../../storage/backup.dart';
 import '../../scanner/large.dart';
 import '../../scanner/job.dart';
@@ -14,7 +15,30 @@ class MacStorage implements Storage {
       inventory(root, control);
   @override
   Future<LargeReport> large(String root, ScanControl control) async {
-    final data = await largest(root, control);
+    return allocated(await largest(root, control));
+  }
+
+  @override
+  Future<String?> smartHome() => bridge.invokeMethod<String>('smartHome');
+  @override
+  Future<bool> hasAccess() async =>
+      await bridge.invokeMethod<bool>('hasAccess') ?? false;
+  @override
+  Future<void> forgetAccess() => bridge.invokeMethod<void>('forgetAccess');
+  @override
+  Future<bool> allowCleanup(String project) async =>
+      await bridge.invokeMethod<bool>('allowCleanup', project) ?? false;
+  @override
+  Future<SmartReport> smart(String home, ScanControl control) async {
+    final data = await analyzeHome(home, control);
+    return (
+      projects: data.projects,
+      tools: data.tools,
+      large: await allocated(data.large),
+    );
+  }
+
+  Future<LargeReport> allocated(LargeReport data) async {
     final sizes = await bridge.invokeMapMethod<String, int>(
       'allocation',
       data.rows.map((e) => e.path).toList(),

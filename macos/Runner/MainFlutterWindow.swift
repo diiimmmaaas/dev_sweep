@@ -46,6 +46,71 @@ class MainFlutterWindow: NSWindow {
   }
 
   private var readOnly = true
+  private var smart = false
+  private var approvedProjects = Set<String>()
+  private let bookmarkKey = "smartHomeReadOnly"
+  private var scopedHome: URL?
+
+  private func releaseHome() {
+    scopedHome?.stopAccessingSecurityScopedResource()
+    scopedHome = nil
+    approvedProjects.removeAll()
+    if smart { root = nil; smart = false }
+  }
+
+  private func remember(_ url: URL) {
+    let data = try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                                    includingResourceValuesForKeys: nil, relativeTo: nil)
+    UserDefaults.standard.set(data, forKey: bookmarkKey)
+  }
+
+  private func smartHome(_ reply: @escaping FlutterResult) {
+    guard let user = getpwuid(getuid()) else {
+      return reply(FlutterError(code: "home", message: nil, details: nil))
+    }
+    let home = String(cString: user.pointee.pw_dir)
+    func accept() {
+      self.approvedProjects.removeAll()
+      self.smart = true
+      self.readOnly = true
+      self.root = home
+      reply(home)
+    }
+    if smart && root == home { return accept() }
+    var stale = false
+    if let data = UserDefaults.standard.data(forKey: bookmarkKey),
+       let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+                          relativeTo: nil, bookmarkDataIsStale: &stale),
+       url.path == home, url.startAccessingSecurityScopedResource() {
+      if BackupStore.canonical(home) == home {
+        scopedHome = url
+        if stale { remember(url) }
+        return accept()
+      }
+      url.stopAccessingSecurityScopedResource()
+    }
+    let panel = NSOpenPanel()
+    panel.directoryURL = URL(fileURLWithPath: home, isDirectory: true)
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.prompt = "Разрешить анализ"
+    panel.message = "Подтвердите домашнюю папку " + home + ". DevSweep запомнит доступ для чтения. Анализ не удаляет файлы."
+    panel.beginSheetModal(for: self) { response in
+      guard response == .OK, let url = panel.url else { return reply(nil) }
+      guard BackupStore.canonical(url.path) == home else {
+        return reply(FlutterError(code: "wrongHome", message: nil, details: nil))
+      }
+      self.remember(url)
+      accept()
+    }
+  }
+
+  private func canClean(_ project: String) -> Bool {
+    guard let root = root else { return false }
+    if smart { return approvedProjects.contains(project) }
+    return !readOnly && (project == root || project.hasPrefix(root == "/" ? "/" : root + "/"))
+  }
+
 
   override func awakeFromNib() {
     let controller = FlutterViewController()
@@ -60,6 +125,27 @@ class MainFlutterWindow: NSWindow {
       case "disk":
         let stats = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
         reply([stats?[.systemSize] as? NSNumber ?? 0, stats?[.systemFreeSize] as? NSNumber ?? 0])
+      case "smartHome": self.smartHome(reply)
+      case "hasAccess": reply(UserDefaults.standard.data(forKey: self.bookmarkKey) != nil)
+      case "forgetAccess":
+        self.releaseHome()
+        UserDefaults.standard.removeObject(forKey: self.bookmarkKey)
+        reply(nil)
+      case "allowCleanup":
+        guard self.smart, let home = self.root, let project = call.arguments as? String,
+              project.hasPrefix(home + "/"), BackupStore.canonical(project) == project else { return reply(false) }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = URL(fileURLWithPath: project, isDirectory: true)
+        panel.prompt = "Разрешить очистку"
+        panel.message = "Подтвердите доступ к проекту " + project
+        panel.beginSheetModal(for: self) { response in
+          guard response == .OK, let url = panel.url, BackupStore.canonical(url.path) == project
+          else { return reply(false) }
+          self.approvedProjects.insert(project)
+          reply(true)
+        }
       case "choose":
         let panel = NSOpenPanel()
         let mode = call.arguments as? String
@@ -70,6 +156,7 @@ class MainFlutterWindow: NSWindow {
         panel.prompt = "Сканировать"
         panel.beginSheetModal(for: self) { response in
           guard response == .OK, let url = panel.url else { return reply(nil) }
+          self.releaseHome()
           self.readOnly = mode != "projects"
           self.root = BackupStore.canonical(url.path)
           reply(self.root)
@@ -79,8 +166,7 @@ class MainFlutterWindow: NSWindow {
       case "backup":
         guard let args = call.arguments as? [String: Any],
               let project = args["project"] as? String, let key = args["key"] as? String,
-              let bytes = args["bytes"] as? NSNumber, let root = self.root, !self.readOnly,
-              project == root || project.hasPrefix(root == "/" ? "/" : root + "/") else {
+              let bytes = args["bytes"] as? NSNumber, self.canClean(project) else {
           return reply(false)
         }
         self.backupWork(reply) { store in
@@ -117,8 +203,10 @@ class MainFlutterWindow: NSWindow {
           NSWorkspace.shared.activateFileViewerSelecting([url])
           return reply(true)
         }
-        guard !self.readOnly, path != root,
-              BackupStore.keys.contains(where: { path.hasSuffix("/" + $0) }) else { return reply(false) }
+        guard path != root,
+              BackupStore.keys.contains(where: { key in
+                path.hasSuffix("/" + key) && self.canClean(String(path.dropLast(key.count + 1)))
+              }) else { return reply(false) }
         do {
           try FileManager.default.trashItem(at: url, resultingItemURL: nil)
           reply(true)

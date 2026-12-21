@@ -45,6 +45,45 @@ class _HomeState extends State<Home> {
     super.dispose();
   }
 
+  bool smartActive = false, remembered = false;
+  Future<void> checkAccess() async {
+    try {
+      final value = await widget.storage.hasAccess();
+      if (mounted) setState(() => remembered = value);
+    } on PlatformException {
+      message('Не удалось проверить сохранённый доступ');
+    }
+  }
+
+  void clearReports() {
+    smartActive = false;
+    report = null;
+    inventoryData = null;
+    largeData = null;
+    selected.clear();
+    filter = null;
+  }
+
+  Future<void> forget() async {
+    if (busy) return;
+    try {
+      await widget.storage.forgetAccess();
+      if (!mounted) return;
+      setState(() {
+        remembered = false;
+        if (smartActive) {
+          clearReports();
+          root = null;
+        }
+      });
+      message(
+        'Сохранённое разрешение удалено. Для завершения текущего доступа закройте приложение.',
+      );
+    } on PlatformException {
+      message('Не удалось удалить разрешение');
+    }
+  }
+
   String? root;
   Report? report;
   int total = 0, free = 0;
@@ -56,6 +95,7 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
+    checkAccess();
     disk();
   }
 
@@ -81,11 +121,14 @@ class _HomeState extends State<Home> {
     }
   }
 
-  Future<void> refresh([bool choose = false]) async {
+  Future<void> refresh([bool choose = false, bool analyze = false]) async {
+    final smart = analyze || (!choose && smartActive);
     if (busy) return;
     setState(() {
       busy = true;
-      status = isMap
+      status = smart
+          ? "Готовим умный анализ…"
+          : isMap
           ? 'Строим карту папок…'
           : isLarge
           ? 'Ищем крупные файлы…'
@@ -94,7 +137,9 @@ class _HomeState extends State<Home> {
           : 'Проверяем проекты…';
     });
     try {
-      final path = choose
+      final path = smart
+          ? await widget.storage.smartHome()
+          : choose
           ? await widget.storage.choose(
               isLarge
                   ? Scope.large
@@ -106,17 +151,24 @@ class _HomeState extends State<Home> {
       if (!mounted || path == null) return;
       setState(() {
         root = path;
-        report = null;
-        inventoryData = null;
-        largeData = null;
-        selected.clear();
-        filter = null;
+        clearReports();
       });
       final control = ScanControl((text) {
         if (mounted) setState(() => status = text);
       });
       setState(() => current = control);
-      if (isLarge) {
+      if (smart) {
+        checkAccess();
+        final result = await widget.storage.smart(path, control);
+        if (mounted) {
+          setState(() {
+            smartActive = true;
+            report = result.projects;
+            inventoryData = result.tools;
+            largeData = result.large;
+          });
+        }
+      } else if (isLarge) {
         if (path == '/') {
           message('Выберите отдельную папку, например домашнюю.');
           return;
@@ -131,6 +183,12 @@ class _HomeState extends State<Home> {
         if (mounted) setState(() => report = data);
       }
       await disk();
+    } on PlatformException catch (e) {
+      message(
+        e.code == 'wrongHome'
+            ? 'Подтвердите домашнюю папку, открытую по умолчанию.'
+            : 'Не удалось получить доступ к папке.',
+      );
     } on ScanCancelled {
       message('Проверка остановлена');
     } catch (_) {
@@ -209,6 +267,19 @@ class _HomeState extends State<Home> {
       busy = true;
       status = 'Проверяем и переносим…';
     });
+    if (smartActive) {
+      try {
+        for (final project in rows.map((e) => e.project).toSet()) {
+          if (!await widget.storage.allowCleanup(project)) {
+            throw StateError('cancelled');
+          }
+        }
+      } catch (_) {
+        if (mounted) setState(() => busy = false);
+        message('Доступ к проекту не подтверждён. Очистка отменена.');
+        return;
+      }
+    }
     var moved = 0;
     for (final row in rows) {
       if (!mounted) break;
@@ -255,6 +326,8 @@ class _HomeState extends State<Home> {
           Text(
             busy
                 ? status
+                : smartActive && items.isEmpty
+                ? 'Кэши проектов не найдены'
                 : hasReport
                 ? 'Для этого фильтра находок нет'
                 : isMap
@@ -274,7 +347,9 @@ class _HomeState extends State<Home> {
             ),
           if (!busy)
             Text(
-              hasReport
+              smartActive && items.isEmpty
+                  ? 'Если проекты лежат в другом месте, нажмите «Другая папка».'
+                  : hasReport
                   ? 'Смените фильтр или повторите проверку.'
                   : isMap
                   ? 'Площадь блока покажет размер папки вместе с вложениями.\nФайлы останутся на месте.'
@@ -318,31 +393,47 @@ class _HomeState extends State<Home> {
           child: page == PageMode.backups
               ? Backups(widget.storage, () {
                   if (!mounted) return;
-                  setState(() {
-                    report = null;
-                    largeData = null;
-                    inventoryData = null;
-                    selected.clear();
-                  });
+                  setState(clearReports);
                   disk();
                 })
               : page == PageMode.history
               ? History(history, () => navigate(PageMode.backups))
               : page == PageMode.overview
-              ? Overview(
-                  total: total,
-                  free: free,
-                  projects: () => navigate(PageMode.projects),
-                  tools: () => navigate(PageMode.tools),
-                  update: disk,
-                  large: () => navigate(PageMode.large),
-                  map: () {
-                    navigate(PageMode.map);
-                    if (largeData == null) {
-                      refresh(true);
-                    }
-                  },
-                )
+              ? busy
+                    ? empty()
+                    : Overview(
+                        analyze: () => refresh(false, true),
+                        forget: remembered ? forget : null,
+                        summary: smartActive
+                            ? (
+                                eligible: sum(
+                                  items.where((e) => e.blocked == null),
+                                ),
+                                projects: report!.projects,
+                                tools: inventoryData!.rows.fold<int>(
+                                  0,
+                                  (n, e) => n + e.bytes,
+                                ),
+                                checked: largeData!.checked,
+                                skipped:
+                                    report!.skipped +
+                                    inventoryData!.skipped +
+                                    largeData!.skipped,
+                              )
+                            : null,
+                        total: total,
+                        free: free,
+                        projects: () => navigate(PageMode.projects),
+                        tools: () => navigate(PageMode.tools),
+                        update: disk,
+                        large: () => navigate(PageMode.large),
+                        map: () {
+                          navigate(PageMode.map);
+                          if (largeData == null) {
+                            refresh(true);
+                          }
+                        },
+                      )
               : Padding(
                   padding: const EdgeInsets.fromLTRB(26, 20, 26, 16),
                   child: Column(
@@ -369,7 +460,11 @@ class _HomeState extends State<Home> {
                         Tooltip(
                           message: root!,
                           child: Text(
-                            root!,
+                            smartActive
+                                ? (isTools
+                                      ? 'Умный анализ · среда разработки'
+                                      : 'Умный анализ · рабочие папки')
+                                : root!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: muted),

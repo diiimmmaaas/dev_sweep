@@ -15,7 +15,14 @@ class Overview extends StatelessWidget {
     required this.update,
     required this.large,
     required this.map,
+    required this.analyze,
+    this.forget,
+    this.summary,
   });
+  final VoidCallback analyze;
+  final VoidCallback? forget;
+  final ({int eligible, int projects, int tools, int checked, int skipped})?
+  summary;
   final int total, free;
   final VoidCallback projects, tools, update, large, map;
   @override
@@ -28,6 +35,17 @@ class Overview extends StatelessWidget {
         Row(
           children: [
             const Expanded(child: Text('Обзор диска', style: heading)),
+            TextButton.icon(
+              onPressed: map,
+              icon: const Icon(Icons.grid_view_rounded, size: 17),
+              label: const Text('Построить карту'),
+            ),
+            if (forget != null)
+              IconButton(
+                tooltip: 'Забыть доступ к домашней папке',
+                onPressed: forget,
+                icon: const Icon(Icons.lock_open_rounded, size: 19),
+              ),
             IconButton.filledTonal(
               style: IconButton.styleFrom(
                 backgroundColor: cloud,
@@ -100,10 +118,10 @@ class Overview extends StatelessWidget {
                           foregroundColor: const Color(0xff112f37),
                           padding: const EdgeInsets.symmetric(horizontal: 18),
                         ),
-                        onPressed: map,
-                        icon: const Icon(Icons.grid_view_rounded, size: 17),
+                        onPressed: analyze,
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                         label: const Text(
-                          'Построить карту',
+                          'Умный анализ',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -155,10 +173,19 @@ class Overview extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 24),
-        const Text(
-          'Быстрый доступ',
-          style: TextStyle(
+        const SizedBox(height: 12),
+        Text(
+          summary == null
+              ? (forget == null
+                    ? 'При первом запуске подтвердите домашнюю папку. Анализ ничего не удаляет.'
+                    : 'Проверим рабочие папки и среду разработки. Анализ ничего не удаляет.')
+              : 'Проверено файлов в рабочих папках — ${summary!.checked}  ·  Пропущено при чтении — ${summary!.skipped}',
+          style: const TextStyle(color: muted, fontSize: 13),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          summary == null ? 'Быстрый доступ' : 'Результаты анализа',
+          style: const TextStyle(
             fontSize: 18,
             letterSpacing: -.3,
             fontWeight: FontWeight.w700,
@@ -168,7 +195,11 @@ class Overview extends StatelessWidget {
         _Action(
           Icons.folder_open_rounded,
           'Кэши проектов',
-          'Flutter, Node.js и отладочные APK',
+          summary == null
+              ? 'Flutter, Node.js и отладочные APK'
+              : summary!.projects == 0
+              ? 'Проекты не найдены · Указать папку вручную'
+              : 'Доступно для выбора — ${size(summary!.eligible)} · Проектов — ${summary!.projects}',
           blue,
           projects,
         ),
@@ -176,7 +207,9 @@ class Overview extends StatelessWidget {
         _Action(
           Icons.tune_rounded,
           'Среда разработки',
-          'Gradle, Xcode, Android SDK и редакторы',
+          summary == null
+              ? 'Gradle, Xcode, Android SDK и редакторы'
+              : '${size(summary!.tools)} · Только просмотр',
           const Color(0xff087c77),
           tools,
         ),
@@ -184,7 +217,9 @@ class Overview extends StatelessWidget {
         _Action(
           Icons.file_copy_outlined,
           'Самые большие файлы',
-          'Размер файлов и занятое место на диске',
+          summary == null
+              ? 'Размер файлов и занятое место на диске'
+              : 'В рабочих папках · Только просмотр',
           const Color(0xffb0542e),
           large,
         ),

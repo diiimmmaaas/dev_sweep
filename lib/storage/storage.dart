@@ -1,3 +1,4 @@
+import '../scanner/smart.dart';
 import 'backup.dart';
 import '../scanner/large.dart';
 import '../scanner/job.dart';
@@ -17,6 +18,11 @@ enum Outcome {
 enum Scope { projects, tools, large }
 
 abstract interface class Storage {
+  Future<String?> smartHome();
+  Future<bool> hasAccess();
+  Future<void> forgetAccess();
+  Future<bool> allowCleanup(String project);
+  Future<SmartReport> smart(String home, ScanControl control);
   Future<bool> backup(Entry entry);
   Future<List<Backup>> backups();
   Future<bool> manage(Backup item, BackupAction action);

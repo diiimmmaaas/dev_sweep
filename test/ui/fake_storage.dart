@@ -1,3 +1,4 @@
+import 'package:dev_sweep/scanner/smart.dart';
 import 'package:dev_sweep/storage/backup.dart';
 import 'package:dev_sweep/scanner/folder.dart';
 import 'package:dev_sweep/scanner/large.dart';
@@ -7,6 +8,29 @@ import 'package:dev_sweep/scanner/scan.dart';
 import 'package:dev_sweep/storage/storage.dart';
 
 class FakeStorage implements Storage {
+  bool authorized = false;
+  int choices = 0;
+  @override
+  Future<String?> smartHome() async {
+    authorized = true;
+    return '/demo';
+  }
+
+  @override
+  Future<bool> hasAccess() async => authorized;
+  @override
+  Future<void> forgetAccess() async {
+    authorized = false;
+  }
+
+  @override
+  Future<bool> allowCleanup(String project) async => true;
+  @override
+  Future<SmartReport> smart(String home, ScanControl control) async => (
+    projects: await read(home, control),
+    tools: await tools(home, control),
+    large: await large(home, control),
+  );
   @override
   Future<Inventory> tools(String root, ScanControl control) async => (
     rows: [
@@ -59,7 +83,11 @@ class FakeStorage implements Storage {
   }
 
   @override
-  Future<String?> choose(Scope scope) async => '/demo';
+  Future<String?> choose(Scope scope) async {
+    choices++;
+    return '/demo';
+  }
+
   @override
   Future<List<int>> disk() async => [500, 250];
   @override
