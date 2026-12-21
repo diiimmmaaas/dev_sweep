@@ -1,3 +1,4 @@
+import 'package:dev_sweep/storage/backup.dart';
 import 'package:dev_sweep/scanner/folder.dart';
 import 'package:dev_sweep/scanner/large.dart';
 import 'package:dev_sweep/scanner/job.dart';
@@ -39,6 +40,24 @@ class FakeStorage implements Storage {
 
   int scans = 0;
   int calls = 0;
+  bool failBackup = false;
+  final saved = <Backup>[];
+  BackupAction? last;
+  @override
+  Future<bool> backup(Entry item) async {
+    if (failBackup) throw StateError('disk full');
+    saved.add(Backup('id', item.path, item.bytes, DateTime(2026)));
+    return true;
+  }
+
+  @override
+  Future<List<Backup>> backups() async => saved;
+  @override
+  Future<bool> manage(Backup item, BackupAction action) async {
+    last = action;
+    return true;
+  }
+
   @override
   Future<String?> choose(Scope scope) async => '/demo';
   @override

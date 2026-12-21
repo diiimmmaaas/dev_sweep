@@ -1,3 +1,6 @@
+import 'package:dev_sweep/scanner/job.dart';
+import 'package:dev_sweep/storage/backup.dart';
+import 'package:dev_sweep/storage/storage.dart';
 import 'package:flutter/widgets.dart' show EditableText;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dev_sweep/app.dart';
@@ -23,10 +26,21 @@ void main() {
     await tap('В Корзину');
     await tap('Переместить в Корзину');
     expect(fake.calls, 1);
+    expect(fake.saved.length, 1);
     await tap('Журнал');
     expect(find.text('Перемещено в Корзину'), findsOneWidget);
     expect(find.text('/demo/shop/build/test_cache'), findsOneWidget);
     expect(find.textContaining('Перенесено 450 Б'), findsOneWidget);
+    await tap('Открыть копии');
+    await tap('Восстановить');
+    await tap('Отмена');
+    expect(fake.last, isNull);
+    await tap('Восстановить');
+    await tester.tap(find.text('Восстановить').last);
+    await tester.pumpAndSettle();
+    expect(fake.last, BackupAction.restore);
+    expect(find.text('Восстановлено на прежнее место'), findsOneWidget);
+    expect(fake.saved.length, 1);
   });
 
   testWidgets('Tools are read-only and can be filtered', (tester) async {
@@ -77,4 +91,13 @@ void main() {
       expect(find.text('a.zip'), findsOneWidget);
     },
   );
+
+  test('Backup failure blocks cleanup and bypass requires opt out', () async {
+    final fake = FakeStorage()..failBackup = true;
+    final item = (await fake.read('/demo', ScanControl((_) {}))).entries.single;
+    expect(await cleanEntry(fake, item, protect: true), Outcome.backupFailed);
+    expect(fake.calls, 0);
+    expect(await cleanEntry(fake, item, protect: false), Outcome.moved);
+    expect(fake.calls, 1);
+  });
 }

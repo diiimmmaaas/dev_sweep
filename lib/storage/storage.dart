@@ -1,3 +1,4 @@
+import 'backup.dart';
 import '../scanner/large.dart';
 import '../scanner/job.dart';
 import '../scanner/tools.dart';
@@ -6,6 +7,7 @@ import '../scanner/scan.dart';
 enum Outcome {
   moved('Перемещено в Корзину'),
   changed('Объект изменился или недоступен'),
+  backupFailed('Копия не создана. Оригинал оставлен на месте'),
   denied('Не удалось переместить в Корзину');
 
   const Outcome(this.label);
@@ -15,6 +17,9 @@ enum Outcome {
 enum Scope { projects, tools, large }
 
 abstract interface class Storage {
+  Future<bool> backup(Entry entry);
+  Future<List<Backup>> backups();
+  Future<bool> manage(Backup item, BackupAction action);
   Future<LargeReport> large(String root, ScanControl control);
   Future<Inventory> tools(String root, ScanControl control);
   Future<List<int>> disk();
@@ -22,4 +27,24 @@ abstract interface class Storage {
   Future<Report> read(String path, ScanControl control);
   Future<bool> reveal(String path);
   Future<Outcome> trash(Entry item);
+}
+
+Future<Outcome> cleanEntry(
+  Storage storage,
+  Entry entry, {
+  required bool protect,
+}) async {
+  if (entry.blocked != null) return Outcome.changed;
+  if (protect) {
+    try {
+      if (!await storage.backup(entry)) return Outcome.backupFailed;
+    } catch (_) {
+      return Outcome.backupFailed;
+    }
+  }
+  try {
+    return await storage.trash(entry);
+  } catch (_) {
+    return Outcome.denied;
+  }
 }

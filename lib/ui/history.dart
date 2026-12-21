@@ -7,7 +7,8 @@ import 'palette.dart';
 typedef Operation = ({DateTime time, String path, int bytes, Outcome result});
 
 class History extends StatelessWidget {
-  const History(this.log, {super.key});
+  final VoidCallback openBackups;
+  const History(this.log, this.openBackups, {super.key});
   final List<Operation> log;
   @override
   Widget build(BuildContext context) {
@@ -18,7 +19,16 @@ class History extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Журнал операций', style: heading),
+          Row(
+            children: [
+              const Expanded(child: Text('Журнал операций', style: heading)),
+              TextButton.icon(
+                onPressed: openBackups,
+                icon: const Icon(Icons.restore_rounded),
+                label: const Text('Открыть копии'),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
           const Text(
             'История хранится в памяти до закрытия приложения.',
@@ -38,7 +48,7 @@ class History extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Перенесённые файлы занимают место до очистки Корзины. Восстановить их можно через Finder.',
+              'Оригиналы можно вернуть через Finder до очистки Корзины. Сохранённые копии доступны в разделе «Копии».',
               style: TextStyle(color: muted),
             ),
             const SizedBox(height: 12),

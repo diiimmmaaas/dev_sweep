@@ -1,3 +1,4 @@
+import '../../storage/backup.dart';
 import '../../scanner/large.dart';
 import '../../scanner/job.dart';
 import '../../scanner/tools.dart';
@@ -28,6 +29,26 @@ class MacStorage implements Storage {
   }
 
   const MacStorage();
+  @override
+  Future<bool> backup(Entry entry) async {
+    if (!await unchanged(entry)) return false;
+    return await bridge.invokeMethod<bool>('backup', {
+          'project': entry.project,
+          'key': entry.key,
+          'bytes': entry.bytes,
+        }) ??
+        false;
+  }
+
+  @override
+  Future<List<Backup>> backups() async {
+    final rows = await bridge.invokeListMethod<dynamic>('backups');
+    return [for (final row in rows!) Backup.decode(row as Map)];
+  }
+
+  @override
+  Future<bool> manage(Backup item, BackupAction action) async =>
+      await bridge.invokeMethod<bool>(action.name, item.id) ?? false;
   static const bridge = MethodChannel('devsweep/storage');
   @override
   Future<List<int>> disk() async =>

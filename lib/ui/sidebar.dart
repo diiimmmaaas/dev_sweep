@@ -8,6 +8,7 @@ enum PageMode {
   large('Крупные файлы', Icons.file_copy_outlined),
   projects('Очистка проектов', Icons.folder_open_rounded),
   tools('Инструменты', Icons.tune_rounded),
+  backups('Копии', Icons.restore_rounded),
   history('Журнал', Icons.history_rounded);
 
   const PageMode(this.label, this.icon);
@@ -65,7 +66,7 @@ class Sidebar extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             Expanded(
               child: ListView(
                 padding: EdgeInsets.zero,
@@ -73,7 +74,7 @@ class Sidebar extends StatelessWidget {
                   for (final mode in PageMode.values) ...[
                     if (mode == PageMode.map || mode == PageMode.projects)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(11, 19, 0, 8),
+                        padding: const EdgeInsets.fromLTRB(11, 13, 0, 6),
                         child: Text(
                           mode == PageMode.map ? 'Анализ' : 'Управление',
                           style: const TextStyle(
@@ -101,7 +102,7 @@ class Sidebar extends StatelessWidget {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
-                                vertical: 11,
+                                vertical: 8,
                               ),
                               child: Row(
                                 children: [

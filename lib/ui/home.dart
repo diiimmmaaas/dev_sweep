@@ -1,3 +1,4 @@
+import 'backups.dart';
 import 'sidebar.dart';
 import 'folder_map.dart';
 import '../scanner/large.dart';
@@ -146,6 +147,7 @@ class _HomeState extends State<Home> {
 
   Future<void> clean() async {
     final rows = selected.toList();
+    var protect = true;
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -156,8 +158,20 @@ class _HomeState extends State<Home> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Завершите сборки в этих проектах. Место освободится после очистки Корзины.',
+              const Text('Завершите сборки и проверьте пути перед переносом.'),
+              StatefulBuilder(
+                builder: (_, update) => CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Создать резервную копию'),
+                  subtitle: Text(
+                    protect
+                        ? 'На этом Mac сохранится ещё ${size(sum(rows))} данных. При ошибке копирования объект останется на месте.'
+                        : 'После очистки Корзины восстановить эти данные через DevSweep не получится.',
+                  ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: protect,
+                  onChanged: (value) => update(() => protect = value ?? true),
+                ),
               ),
               const SizedBox(height: 14),
               Flexible(
@@ -198,12 +212,12 @@ class _HomeState extends State<Home> {
     var moved = 0;
     for (final row in rows) {
       if (!mounted) break;
-      Outcome result;
-      try {
-        result = await widget.storage.trash(row);
-      } catch (_) {
-        result = Outcome.denied;
-      }
+      setState(
+        () => status = protect
+            ? 'Копирование и проверка · ${row.name}'
+            : 'Проверяем и переносим…',
+      );
+      final result = await cleanEntry(widget.storage, row, protect: protect);
       if (result == Outcome.moved) moved++;
       history.insert(0, (
         path: row.path,
@@ -301,8 +315,19 @@ class _HomeState extends State<Home> {
       children: [
         Sidebar(page, busy ? null : navigate),
         Expanded(
-          child: page == PageMode.history
-              ? History(history)
+          child: page == PageMode.backups
+              ? Backups(widget.storage, () {
+                  if (!mounted) return;
+                  setState(() {
+                    report = null;
+                    largeData = null;
+                    inventoryData = null;
+                    selected.clear();
+                  });
+                  disk();
+                })
+              : page == PageMode.history
+              ? History(history, () => navigate(PageMode.backups))
               : page == PageMode.overview
               ? Overview(
                   total: total,
