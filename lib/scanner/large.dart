@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'folder.dart';
 import 'job.dart';
 
 typedef LargeFile = ({String path, int bytes});
 typedef LargeReport = ({
+  Folder tree,
   List<LargeFile> rows,
   int checked,
   int skipped,
@@ -17,6 +19,7 @@ Future<LargeReport> largest(
   if (root == '/' || Directory(root).resolveSymbolicLinksSync() != root) {
     throw const FileSystemException('Choose a directory below the volume root');
   }
+  final tree = Folder(root.split("/").last);
   final rows = <LargeFile>[];
   var checked = 0, skipped = 0;
   await for (final child
@@ -31,6 +34,7 @@ Future<LargeReport> largest(
       skipped++;
       continue;
     }
+    tree.add(child.path.substring(root.length + 1), stat.size);
     checked++;
     if (checked % 4096 == 0) {
       port.send('Проверено файлов — $checked');
@@ -46,6 +50,7 @@ Future<LargeReport> largest(
     if (rows.length > 100) rows.removeLast();
   }
   return (
+    tree: tree,
     rows: rows,
     checked: checked,
     skipped: skipped,

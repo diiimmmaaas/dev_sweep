@@ -17,6 +17,13 @@ class Sweep extends StatelessWidget {
         primary: blue,
         onSurface: ink,
       ),
+      dividerTheme: const DividerThemeData(color: line, thickness: 1),
+      chipTheme: ChipThemeData(
+        side: const BorderSide(color: line),
+        backgroundColor: cloud,
+        selectedColor: const Color(0xffe1e0fc),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
       scaffoldBackgroundColor: Colors.white,
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(

@@ -19,6 +19,7 @@ class MacStorage implements Storage {
       data.rows.map((e) => e.path).toList(),
     );
     return (
+      tree: data.tree,
       rows: data.rows,
       checked: data.checked,
       skipped: data.skipped,

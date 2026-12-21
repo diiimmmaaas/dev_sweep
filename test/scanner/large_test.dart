@@ -16,8 +16,17 @@ void main() {
       }
       File('$root/.hidden').writeAsStringSync('x' * 200);
       Link('$root/shortcut').createSync('$root/.hidden');
+      File('$root/.cache/inner/a')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('abc');
+      File('$root/.cache/b').writeAsStringSync('abcde');
       final data = await largest(root, ScanControl((_) {}));
-      expect(data.checked, 121);
+      expect(data.checked, 123);
+      expect(data.tree.files, 123);
+      expect(data.tree.bytes, 7468);
+      expect(data.tree.directFiles, 121);
+      expect(data.tree.children.single.bytes, 8);
+      expect(data.tree.children.single.children.single.bytes, 3);
       expect(data.rows.length, 100);
       expect(data.rows.first.path, '$root/.hidden');
       expect(data.rows.last.bytes, 22);

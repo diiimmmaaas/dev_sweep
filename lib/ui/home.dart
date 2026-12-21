@@ -1,3 +1,5 @@
+import 'sidebar.dart';
+import 'folder_map.dart';
 import '../scanner/large.dart';
 import 'large_view.dart';
 import 'history.dart';
@@ -14,18 +16,6 @@ import '../storage/storage.dart';
 import 'palette.dart';
 import 'format_size.dart';
 
-enum PageMode {
-  overview('Обзор', Icons.dashboard_outlined),
-  projects('Очистка проектов', Icons.folder_open_rounded),
-  tools('Инструменты', Icons.construction_rounded),
-  large('Крупные файлы', Icons.insert_drive_file_outlined),
-  history('Журнал', Icons.history_rounded);
-
-  const PageMode(this.label, this.icon);
-  final String label;
-  final IconData icon;
-}
-
 class Home extends StatefulWidget {
   const Home(this.storage, {super.key});
   final Storage storage;
@@ -39,7 +29,8 @@ class _HomeState extends State<Home> {
   Inventory? inventoryData;
   bool get isTools => page == PageMode.tools;
   LargeReport? largeData;
-  bool get isLarge => page == PageMode.large;
+  bool get isMap => page == PageMode.map;
+  bool get isLarge => isMap || page == PageMode.large;
   bool get hasReport => isLarge
       ? largeData != null
       : isTools
@@ -93,7 +84,9 @@ class _HomeState extends State<Home> {
     if (busy) return;
     setState(() {
       busy = true;
-      status = isLarge
+      status = isMap
+          ? 'Строим карту папок…'
+          : isLarge
           ? 'Ищем крупные файлы…'
           : isTools
           ? 'Считаем размер каталогов…'
@@ -235,82 +228,6 @@ class _HomeState extends State<Home> {
     });
   }
 
-  Widget sidebar() => SizedBox(
-    width: 208,
-    child: Material(
-      color: ink,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(13, 25, 13, 22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const FittedBox(
-              child: Row(
-                children: [
-                  SizedBox(width: 6),
-                  Icon(Icons.layers_rounded, color: mint, size: 33),
-                  SizedBox(width: 10),
-                  Text(
-                    'DevSweep',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                      letterSpacing: -.8,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 32),
-            for (final mode in PageMode.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 5),
-                child: ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  dense: true,
-                  selected: page == mode,
-                  selectedTileColor: const Color(0xff304468),
-                  selectedColor: mint,
-                  textColor: Colors.white,
-                  iconColor: Colors.white70,
-                  leading: Icon(mode.icon, size: 19),
-                  horizontalTitleGap: 9,
-                  minLeadingWidth: 20,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                  title: Text(mode.label, style: const TextStyle(fontSize: 14)),
-                  onTap: busy ? null : () => navigate(mode),
-                ),
-              ),
-            const Spacer(),
-            if (total > 0) ...[
-              Text(
-                '${size(free)} свободно',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: free / total,
-                color: mint,
-                backgroundColor: const Color(0xff495979),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Всего ${size(total)}',
-                style: const TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-            ],
-          ],
-        ),
-      ),
-    ),
-  );
   Widget empty() => Center(
     child: SingleChildScrollView(
       child: Column(
@@ -326,6 +243,8 @@ class _HomeState extends State<Home> {
                 ? status
                 : hasReport
                 ? 'Для этого фильтра находок нет'
+                : isMap
+                ? 'Какую папку разобрать?'
                 : isLarge
                 ? 'Где искать крупные файлы?'
                 : isTools
@@ -343,6 +262,8 @@ class _HomeState extends State<Home> {
             Text(
               hasReport
                   ? 'Смените фильтр или повторите проверку.'
+                  : isMap
+                  ? 'Площадь блока покажет размер папки вместе с вложениями.\nФайлы останутся на месте.'
                   : isLarge
                   ? 'Проверим все вложенные папки, включая скрытые.\nСсылки пропускаются. Только просмотр.'
                   : isTools
@@ -378,7 +299,7 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) => Scaffold(
     body: Row(
       children: [
-        sidebar(),
+        Sidebar(page, busy ? null : navigate),
         Expanded(
           child: page == PageMode.history
               ? History(history)
@@ -390,6 +311,12 @@ class _HomeState extends State<Home> {
                   tools: () => navigate(PageMode.tools),
                   update: disk,
                   large: () => navigate(PageMode.large),
+                  map: () {
+                    navigate(PageMode.map);
+                    if (largeData == null) {
+                      refresh(true);
+                    }
+                  },
                 )
               : Padding(
                   padding: const EdgeInsets.fromLTRB(26, 20, 26, 16),
@@ -413,7 +340,7 @@ class _HomeState extends State<Home> {
                           ],
                         ],
                       ),
-                      if (hasReport)
+                      if (hasReport && !isMap)
                         Tooltip(
                           message: root!,
                           child: Text(
@@ -425,6 +352,8 @@ class _HomeState extends State<Home> {
                         ),
                       if (busy || !hasReport)
                         Expanded(child: empty())
+                      else if (isMap)
+                        Expanded(child: FolderMap(largeData!, root!, reveal))
                       else if (isLarge)
                         Expanded(child: LargeView(largeData!, reveal))
                       else if (isTools)
