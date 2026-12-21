@@ -1,3 +1,5 @@
+import '../scanner/large.dart';
+import 'large_view.dart';
 import 'history.dart';
 import '../scanner/job.dart';
 import '../scanner/tools.dart';
@@ -16,6 +18,7 @@ enum PageMode {
   overview('Обзор', Icons.dashboard_outlined),
   projects('Очистка проектов', Icons.folder_open_rounded),
   tools('Инструменты', Icons.construction_rounded),
+  large('Крупные файлы', Icons.insert_drive_file_outlined),
   history('Журнал', Icons.history_rounded);
 
   const PageMode(this.label, this.icon);
@@ -35,7 +38,13 @@ class _HomeState extends State<Home> {
   final history = <Operation>[];
   Inventory? inventoryData;
   bool get isTools => page == PageMode.tools;
-  bool get hasReport => isTools ? inventoryData != null : report != null;
+  LargeReport? largeData;
+  bool get isLarge => page == PageMode.large;
+  bool get hasReport => isLarge
+      ? largeData != null
+      : isTools
+      ? inventoryData != null
+      : report != null;
   String status = '';
   ScanControl? current;
   @override
@@ -84,15 +93,28 @@ class _HomeState extends State<Home> {
     if (busy) return;
     setState(() {
       busy = true;
-      status = isTools ? 'Считаем размер каталогов…' : 'Проверяем проекты…';
+      status = isLarge
+          ? 'Ищем крупные файлы…'
+          : isTools
+          ? 'Считаем размер каталогов…'
+          : 'Проверяем проекты…';
     });
     try {
-      final path = choose ? await widget.storage.choose(tools: isTools) : root;
+      final path = choose
+          ? await widget.storage.choose(
+              isLarge
+                  ? Scope.large
+                  : isTools
+                  ? Scope.tools
+                  : Scope.projects,
+            )
+          : root;
       if (!mounted || path == null) return;
       setState(() {
         root = path;
         report = null;
         inventoryData = null;
+        largeData = null;
         selected.clear();
         filter = null;
       });
@@ -100,7 +122,14 @@ class _HomeState extends State<Home> {
         if (mounted) setState(() => status = text);
       });
       setState(() => current = control);
-      if (isTools) {
+      if (isLarge) {
+        if (path == '/') {
+          message('Выберите отдельную папку, например домашнюю.');
+          return;
+        }
+        final data = await widget.storage.large(path, control);
+        if (mounted) setState(() => largeData = data);
+      } else if (isTools) {
         final data = await widget.storage.tools(path, control);
         if (mounted) setState(() => inventoryData = data);
       } else {
@@ -290,17 +319,15 @@ class _HomeState extends State<Home> {
           if (busy)
             const CircularProgressIndicator()
           else
-            Icon(
-              isTools ? Icons.construction_rounded : Icons.folder_copy_rounded,
-              color: blue,
-              size: 55,
-            ),
+            Icon(page.icon, color: blue, size: 55),
           const SizedBox(height: 18),
           Text(
             busy
                 ? status
                 : hasReport
                 ? 'Для этого фильтра находок нет'
+                : isLarge
+                ? 'Где искать крупные файлы?'
                 : isTools
                 ? 'Где искать кэши?'
                 : 'Где хранятся проекты?',
@@ -316,6 +343,8 @@ class _HomeState extends State<Home> {
             Text(
               hasReport
                   ? 'Смените фильтр или повторите проверку.'
+                  : isLarge
+                  ? 'Проверим все вложенные папки, включая скрытые.\nСсылки пропускаются. Только просмотр.'
                   : isTools
                   ? 'Выберите домашнюю папку (⌘⇧H) или Library.\nДля отдельной проверки можно выбрать .gradle или .android.\nЗдесь доступен только просмотр.'
                   : 'Выберите проект или общую папку. Проверим кэши и debug APK\nна глубине до трёх уровней. Релизы останутся на месте.',
@@ -360,6 +389,7 @@ class _HomeState extends State<Home> {
                   projects: () => navigate(PageMode.projects),
                   tools: () => navigate(PageMode.tools),
                   update: disk,
+                  large: () => navigate(PageMode.large),
                 )
               : Padding(
                   padding: const EdgeInsets.fromLTRB(26, 20, 26, 16),
@@ -368,12 +398,7 @@ class _HomeState extends State<Home> {
                     children: [
                       Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              isTools ? 'Инструменты' : 'Очистка проектов',
-                              style: heading,
-                            ),
-                          ),
+                          Expanded(child: Text(page.label, style: heading)),
                           if (hasReport) ...[
                             TextButton.icon(
                               onPressed: busy ? null : () => refresh(true),
@@ -400,6 +425,8 @@ class _HomeState extends State<Home> {
                         ),
                       if (busy || !hasReport)
                         Expanded(child: empty())
+                      else if (isLarge)
+                        Expanded(child: LargeView(largeData!, reveal))
                       else if (isTools)
                         Expanded(child: ToolsView(inventoryData!, reveal))
                       else

@@ -26,16 +26,31 @@ class MainFlutterWindow: NSWindow {
         reply([stats?[.systemSize] as? NSNumber ?? 0, stats?[.systemFreeSize] as? NSNumber ?? 0])
       case "choose":
         let panel = NSOpenPanel()
-        let tools = call.arguments as? Bool ?? true
-        panel.message = tools ? "Выберите домашнюю папку или Library для просмотра размеров. Скрытые папки можно показать через ⌘⇧." : "Выберите папку с проектами"
+        let mode = call.arguments as? String
+        let tools = mode == "tools"
+        panel.message = mode == "large" ? "Выберите папку для поиска крупных файлов, включая скрытые" : tools ? "Выберите домашнюю папку или Library для просмотра размеров. Скрытые папки можно показать через ⌘⇧." : "Выберите папку с проектами"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "Сканировать"
         panel.beginSheetModal(for: self) { response in
           guard response == .OK, let url = panel.url else { return reply(nil) }
-          self.readOnly = tools
+          self.readOnly = mode != "projects"
           self.root = Self.canonical(url.path)
           reply(self.root)
+        }
+      case "allocation":
+        guard let paths = call.arguments as? [String], paths.count <= 100, let root = self.root, self.readOnly
+        else { return reply(nil) }
+        DispatchQueue.global(qos: .userInitiated).async {
+          var sizes: [String: Int64] = [:]
+          for path in paths where path.hasPrefix(root + "/") && path == Self.canonical(path) {
+            var info = stat()
+            if lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG {
+              sizes[path] = Int64(info.st_blocks) * 512
+            }
+          }
+          let result = sizes
+          DispatchQueue.main.async { reply(result) }
         }
       case "reveal", "trash":
         guard let path = call.arguments as? String, let root = self.root,

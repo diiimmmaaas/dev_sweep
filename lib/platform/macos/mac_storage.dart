@@ -1,3 +1,4 @@
+import '../../scanner/large.dart';
 import '../../scanner/job.dart';
 import '../../scanner/tools.dart';
 
@@ -10,14 +11,29 @@ class MacStorage implements Storage {
   @override
   Future<Inventory> tools(String root, ScanControl control) =>
       inventory(root, control);
+  @override
+  Future<LargeReport> large(String root, ScanControl control) async {
+    final data = await largest(root, control);
+    final sizes = await bridge.invokeMapMethod<String, int>(
+      'allocation',
+      data.rows.map((e) => e.path).toList(),
+    );
+    return (
+      rows: data.rows,
+      checked: data.checked,
+      skipped: data.skipped,
+      allocated: sizes ?? <String, int>{},
+    );
+  }
+
   const MacStorage();
   static const bridge = MethodChannel('devsweep/storage');
   @override
   Future<List<int>> disk() async =>
       await bridge.invokeListMethod<int>('disk') ?? [0, 0];
   @override
-  Future<String?> choose({bool tools = false}) =>
-      bridge.invokeMethod<String>('choose', tools);
+  Future<String?> choose(Scope scope) =>
+      bridge.invokeMethod<String>('choose', scope.name);
   @override
   Future<Report> read(String path, ScanControl control) => scan(path, control);
   @override

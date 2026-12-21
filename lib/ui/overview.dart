@@ -13,9 +13,10 @@ class Overview extends StatelessWidget {
     required this.projects,
     required this.tools,
     required this.update,
+    required this.large,
   });
   final int total, free;
-  final VoidCallback projects, tools, update;
+  final VoidCallback projects, tools, update, large;
   @override
   Widget build(BuildContext context) {
     final used = (total - free).clamp(0, total);
@@ -121,6 +122,13 @@ class Overview extends StatelessWidget {
           'Инструменты разработки',
           'Узнайте, сколько места занимают Xcode, Gradle, эмуляторы и редакторы. Только просмотр.',
           tools,
+        ),
+        const Divider(height: 1),
+        _Action(
+          Icons.insert_drive_file_outlined,
+          'Самые большие файлы',
+          'Сравните размер файлов с местом на диске и откройте нужную папку в Finder.',
+          large,
         ),
         const SizedBox(height: 18),
         const Row(
