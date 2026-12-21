@@ -24,7 +24,9 @@ class MacStorage implements Storage {
   Future<bool> reveal(String path) async =>
       await bridge.invokeMethod<bool>('reveal', path) ?? false;
   @override
-  Future<bool> trash(Entry item) async =>
-      await unchanged(item) &&
-      (await bridge.invokeMethod<bool>('trash', item.path) ?? false);
+  Future<Outcome> trash(Entry item) async {
+    if (!await unchanged(item)) return Outcome.changed;
+    final ok = await bridge.invokeMethod<bool>('trash', item.path);
+    return ok == true ? Outcome.moved : Outcome.denied;
+  }
 }

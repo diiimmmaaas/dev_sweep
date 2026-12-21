@@ -1,3 +1,4 @@
+import 'history.dart';
 import '../scanner/job.dart';
 import '../scanner/tools.dart';
 import 'overview.dart';
@@ -14,7 +15,8 @@ import 'format_size.dart';
 enum PageMode {
   overview('Обзор', Icons.dashboard_outlined),
   projects('Очистка проектов', Icons.folder_open_rounded),
-  tools('Инструменты', Icons.construction_rounded);
+  tools('Инструменты', Icons.construction_rounded),
+  history('Журнал', Icons.history_rounded);
 
   const PageMode(this.label, this.icon);
   final String label;
@@ -30,6 +32,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   PageMode page = PageMode.overview;
+  final history = <Operation>[];
   Inventory? inventoryData;
   bool get isTools => page == PageMode.tools;
   bool get hasReport => isTools ? inventoryData != null : report != null;
@@ -172,17 +175,26 @@ class _HomeState extends State<Home> {
     });
     var moved = 0;
     for (final row in rows) {
+      if (!mounted) break;
+      Outcome result;
       try {
-        if (await widget.storage.trash(row)) moved++;
+        result = await widget.storage.trash(row);
       } catch (_) {
-        continue;
+        result = Outcome.denied;
       }
+      if (result == Outcome.moved) moved++;
+      history.insert(0, (
+        path: row.path,
+        time: DateTime.now(),
+        bytes: row.bytes,
+        result: result,
+      ));
     }
     if (!mounted) return;
     setState(() => busy = false);
     await refresh();
     message(
-      'В Корзине — $moved из ${rows.length}.${moved < rows.length ? ' Изменённые или недоступные объекты пропущены.' : ''}',
+      'В Корзине — $moved из ${rows.length}.${moved < rows.length ? ' Подробности в журнале.' : ''}',
     );
   }
 
@@ -339,7 +351,9 @@ class _HomeState extends State<Home> {
       children: [
         sidebar(),
         Expanded(
-          child: page == PageMode.overview
+          child: page == PageMode.history
+              ? History(history)
+              : page == PageMode.overview
               ? Overview(
                   total: total,
                   free: free,

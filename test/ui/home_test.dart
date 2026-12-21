@@ -34,9 +34,9 @@ class Fake implements Storage {
   @override
   Future<bool> reveal(String path) async => true;
   @override
-  Future<bool> trash(Entry item) async {
+  Future<Outcome> trash(Entry item) async {
     calls++;
-    return true;
+    return Outcome.moved;
   }
 }
 
@@ -59,6 +59,10 @@ void main() {
     await tap('В Корзину');
     await tap('Переместить в Корзину');
     expect(fake.calls, 1);
+    await tap('Журнал');
+    expect(find.text('Перемещено в Корзину'), findsOneWidget);
+    expect(find.text('/demo/shop/build/test_cache'), findsOneWidget);
+    expect(find.textContaining('Перенесено 450 Б'), findsOneWidget);
   });
 
   testWidgets('Tools are read-only and can be filtered', (tester) async {
