@@ -2,7 +2,14 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
-  private var root: URL?
+  private var root: String?
+  private static func canonical(_ path: String) -> String? {
+    guard let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(validatingUTF8: resolved)
+  }
+
+  private var readOnly = true
 
   override func awakeFromNib() {
     let controller = FlutterViewController()
@@ -19,17 +26,20 @@ class MainFlutterWindow: NSWindow {
         reply([stats?[.systemSize] as? NSNumber ?? 0, stats?[.systemFreeSize] as? NSNumber ?? 0])
       case "choose":
         let panel = NSOpenPanel()
+        let tools = call.arguments as? Bool ?? true
+        panel.message = tools ? "Выберите домашнюю папку или Library для просмотра размеров. Скрытые папки можно показать через ⌘⇧." : "Выберите папку с проектами"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "Сканировать"
         panel.beginSheetModal(for: self) { response in
           guard response == .OK, let url = panel.url else { return reply(nil) }
-          self.root = url.resolvingSymlinksInPath()
-          reply(self.root?.path)
+          self.readOnly = tools
+          self.root = Self.canonical(url.path)
+          reply(self.root)
         }
       case "reveal", "trash":
         guard let path = call.arguments as? String, let root = self.root,
-              path.hasPrefix(root.path == "/" ? "/" : root.path + "/"), path == URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+              (path == root || path.hasPrefix(root == "/" ? "/" : root + "/")), path == Self.canonical(path)
         else { return reply(false) }
         let url = URL(fileURLWithPath: path)
         if call.method == "reveal" {
@@ -39,7 +49,7 @@ class MainFlutterWindow: NSWindow {
         let suffixes = ["/.dart_tool/flutter_build", "/build/test_cache",
           "/build/app/outputs/apk/debug/app-debug.apk", "/build/app/outputs/flutter-apk/app-debug.apk",
           "/android/app/build/outputs/apk/debug/app-debug.apk", "/node_modules/.cache"]
-        guard suffixes.contains(where: { path.hasSuffix($0) }) else { return reply(false) }
+        guard !self.readOnly, path != root, suffixes.contains(where: { path.hasSuffix($0) }) else { return reply(false) }
         do {
           try FileManager.default.trashItem(at: url, resultingItemURL: nil)
           reply(true)

@@ -1,3 +1,5 @@
+import 'job.dart';
+
 import 'dart:io';
 import 'dart:isolate';
 
@@ -26,7 +28,14 @@ const rules = {
 };
 
 class Entry {
-  const Entry(this.project, this.key, this.bytes, this.signature);
+  const Entry(
+    this.project,
+    this.key,
+    this.bytes,
+    this.signature, {
+    this.blocked,
+  });
+  final String? blocked;
   final String project, key;
   final int bytes, signature;
   String get path => '$project/$key';
@@ -56,14 +65,22 @@ Entry? inspect(String project, String key) {
   }
   var bytes = 0;
   var signature = 0;
+  final cutoff = DateTime.now().subtract(const Duration(minutes: 15));
+  String? blocked;
   void add(FileSystemEntity item) {
+    if (item is Link) throw const FileSystemException('Symbolic link');
     final stat = item.statSync();
-    if (item is Link ||
-        stat.type == FileSystemEntityType.notFound ||
+    if (stat.type == FileSystemEntityType.notFound ||
         item.path.endsWith('/.git')) {
       throw const FileSystemException('Unsafe tree');
     }
-    if (item is File) bytes += stat.size;
+    if (item is File) {
+      bytes += stat.size;
+      if (item.path.endsWith('.lock')) blocked = 'Найден файл блокировки';
+      if (stat.modified.isAfter(cutoff)) {
+        blocked ??= 'Изменялось за последние 15 минут';
+      }
+    }
     signature ^= Object.hash(
       item.path,
       stat.size,
@@ -78,10 +95,12 @@ Entry? inspect(String project, String key) {
       add(child);
     }
   }
-  return bytes > 0 ? Entry(project, key, bytes, signature) : null;
+  return bytes > 0
+      ? Entry(project, key, bytes, signature, blocked: blocked)
+      : null;
 }
 
-Report scanSync(String root) {
+Report scanSync(String root, [SendPort? port]) {
   final entries = <Entry>[];
   var skipped = 0, projects = 0;
   void visit(Directory dir, int depth) {
@@ -93,6 +112,7 @@ Report scanSync(String root) {
           .toSet();
       if (names.contains('pubspec.yaml') || names.contains('package.json')) {
         projects++;
+        port?.send('Проект $projects · ${dir.path.split('/').last}');
         for (final key in rules.keys) {
           try {
             final item = inspect(dir.path, key);
@@ -130,12 +150,16 @@ Report scanSync(String root) {
   return (entries: entries, skipped: skipped, projects: projects);
 }
 
-Future<Report> scan(String root) => Isolate.run(() => scanSync(root));
+Future<Report> scan(String root, [ScanControl? control]) =>
+    runScan<Report>((port) => scanSync(root, port), control);
 
 Future<bool> unchanged(Entry item) => Isolate.run(() {
   try {
     final next = inspect(item.project, item.key);
-    return next?.bytes == item.bytes && next?.signature == item.signature;
+    return item.blocked == null &&
+        next?.blocked == null &&
+        next?.bytes == item.bytes &&
+        next?.signature == item.signature;
   } on FileSystemException {
     return false;
   }

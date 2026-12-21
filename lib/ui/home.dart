@@ -1,3 +1,8 @@
+import '../scanner/job.dart';
+import '../scanner/tools.dart';
+import 'overview.dart';
+import 'tools_view.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +10,16 @@ import '../scanner/scan.dart';
 import '../storage/storage.dart';
 import 'palette.dart';
 import 'format_size.dart';
+
+enum PageMode {
+  overview('Обзор', Icons.dashboard_outlined),
+  projects('Очистка проектов', Icons.folder_open_rounded),
+  tools('Инструменты', Icons.construction_rounded);
+
+  const PageMode(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
 
 class Home extends StatefulWidget {
   const Home(this.storage, {super.key});
@@ -14,6 +29,18 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> {
+  PageMode page = PageMode.overview;
+  Inventory? inventoryData;
+  bool get isTools => page == PageMode.tools;
+  bool get hasReport => isTools ? inventoryData != null : report != null;
+  String status = '';
+  ScanControl? current;
+  @override
+  void dispose() {
+    current?.cancel();
+    super.dispose();
+  }
+
   String? root;
   Report? report;
   int total = 0, free = 0;
@@ -52,23 +79,43 @@ class _HomeState extends State<Home> {
 
   Future<void> refresh([bool choose = false]) async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      status = isTools ? 'Считаем размер каталогов…' : 'Проверяем проекты…';
+    });
     try {
-      final path = choose ? await widget.storage.choose() : root;
-      if (path == null) return;
+      final path = choose ? await widget.storage.choose(tools: isTools) : root;
+      if (!mounted || path == null) return;
       setState(() {
         root = path;
         report = null;
+        inventoryData = null;
         selected.clear();
         filter = null;
       });
-      final data = await widget.storage.read(path);
-      if (mounted) setState(() => report = data);
+      final control = ScanControl((text) {
+        if (mounted) setState(() => status = text);
+      });
+      setState(() => current = control);
+      if (isTools) {
+        final data = await widget.storage.tools(path, control);
+        if (mounted) setState(() => inventoryData = data);
+      } else {
+        final data = await widget.storage.read(path, control);
+        if (mounted) setState(() => report = data);
+      }
       await disk();
+    } on ScanCancelled {
+      message('Проверка остановлена');
     } catch (_) {
       message('Не удалось проверить папку. Проверьте права доступа.');
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          current = null;
+        });
+      }
     }
   }
 
@@ -119,7 +166,10 @@ class _HomeState extends State<Home> {
       ),
     );
     if (yes != true || !mounted) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      status = 'Проверяем и переносим…';
+    });
     var moved = 0;
     for (final row in rows) {
       try {
@@ -136,47 +186,27 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget nav(Kind? kind, IconData icon) {
-    final active = filter == kind;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 5),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-        dense: true,
-        selected: active,
-        selectedTileColor: const Color(0xff304468),
-        selectedColor: mint,
-        textColor: Colors.white,
-        iconColor: Colors.white70,
-        leading: Icon(icon, size: 19),
-        horizontalTitleGap: 8,
-        minLeadingWidth: 20,
-        title: Text(
-          kind?.label ?? 'Все находки',
-          style: const TextStyle(fontSize: 14),
-        ),
-        trailing: Text(
-          '${items.where((e) => kind == null || e.kind == kind).length}',
-        ),
-        onTap: busy ? null : () => setState(() => filter = kind),
-      ),
-    );
+  void navigate(PageMode target) {
+    if (busy) return;
+    setState(() {
+      page = target;
+      filter = null;
+    });
   }
 
   Widget sidebar() => SizedBox(
-    width: 222,
+    width: 208,
     child: Material(
       color: ink,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 26, 16, 24),
+        padding: const EdgeInsets.fromLTRB(13, 25, 13, 22),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const FittedBox(
-              fit: BoxFit.scaleDown,
               child: Row(
                 children: [
-                  SizedBox(width: 7),
+                  SizedBox(width: 6),
                   Icon(Icons.layers_rounded, color: mint, size: 33),
                   SizedBox(width: 10),
                   Text(
@@ -191,48 +221,48 @@ class _HomeState extends State<Home> {
                 ],
               ),
             ),
-            const SizedBox(height: 38),
-            nav(null, Icons.dashboard_outlined),
-            nav(Kind.flutter, Icons.flutter_dash),
-            nav(Kind.apk, Icons.android),
-            nav(Kind.web, Icons.javascript),
+            const SizedBox(height: 32),
+            for (final mode in PageMode.values)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  dense: true,
+                  selected: page == mode,
+                  selectedTileColor: const Color(0xff304468),
+                  selectedColor: mint,
+                  textColor: Colors.white,
+                  iconColor: Colors.white70,
+                  leading: Icon(mode.icon, size: 19),
+                  horizontalTitleGap: 9,
+                  minLeadingWidth: 20,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                  title: Text(mode.label, style: const TextStyle(fontSize: 14)),
+                  onTap: busy ? null : () => navigate(mode),
+                ),
+              ),
             const Spacer(),
             if (total > 0) ...[
-              const Text(
-                'Системный диск',
-                style: TextStyle(color: Colors.white70),
+              Text(
+                '${size(free)} свободно',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: free / total,
+                color: mint,
+                backgroundColor: const Color(0xff495979),
+                borderRadius: BorderRadius.circular(4),
               ),
               const SizedBox(height: 8),
               Text(
-                size(free),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'свободно из ${size(total)}',
+                'Всего ${size(total)}',
                 style: const TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              const SizedBox(height: 15),
-              Row(
-                children: List.generate(
-                  32,
-                  (i) => Expanded(
-                    child: Container(
-                      height: 24,
-                      margin: const EdgeInsets.only(right: 2),
-                      decoration: BoxDecoration(
-                        color: i < 32 * (1 - free / total)
-                            ? const Color(0xff667a9c)
-                            : mint,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
               ),
             ],
           ],
@@ -249,30 +279,38 @@ class _HomeState extends State<Home> {
             const CircularProgressIndicator()
           else
             Icon(
-              report == null
-                  ? Icons.folder_copy_rounded
-                  : Icons.task_alt_rounded,
+              isTools ? Icons.construction_rounded : Icons.folder_copy_rounded,
               color: blue,
-              size: 65,
+              size: 55,
             ),
           const SizedBox(height: 18),
           Text(
             busy
-                ? 'Проверяем проекты…'
-                : report == null
-                ? 'Где хранятся проекты?'
-                : 'Для этого фильтра находок нет',
+                ? status
+                : hasReport
+                ? 'Для этого фильтра находок нет'
+                : isTools
+                ? 'Где искать кэши?'
+                : 'Где хранятся проекты?',
             style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 9),
-          Text(
-            report == null
-                ? 'Выберите проект или общую папку. Проверим кэши и debug APK\nна глубине до трёх уровней. Релизы останутся на месте.'
-                : 'Можно выбрать другую папку или повторить проверку.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: muted, height: 1.55),
-          ),
-          if (!busy && report == null)
+          if (busy && current != null)
+            OutlinedButton(
+              onPressed: current!.cancel,
+              child: const Text('Остановить проверку'),
+            ),
+          if (!busy)
+            Text(
+              hasReport
+                  ? 'Смените фильтр или повторите проверку.'
+                  : isTools
+                  ? 'Выберите домашнюю папку (⌘⇧H) или Library.\nДля отдельной проверки можно выбрать .gradle или .android.\nЗдесь доступен только просмотр.'
+                  : 'Выберите проект или общую папку. Проверим кэши и debug APK\nна глубине до трёх уровней. Релизы останутся на месте.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: muted, height: 1.55),
+            ),
+          if (!busy && !hasReport)
             Padding(
               padding: const EdgeInsets.only(top: 22),
               child: FilledButton.icon(
@@ -285,192 +323,214 @@ class _HomeState extends State<Home> {
       ),
     ),
   );
+  Future<void> reveal(String path) async {
+    try {
+      if (await widget.storage.reveal(path)) return;
+    } on PlatformException {
+      message('Finder не смог открыть папку');
+      return;
+    }
+    message('Объект недоступен');
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Scaffold(
+    body: Row(
+      children: [
+        sidebar(),
+        Expanded(
+          child: page == PageMode.overview
+              ? Overview(
+                  total: total,
+                  free: free,
+                  projects: () => navigate(PageMode.projects),
+                  tools: () => navigate(PageMode.tools),
+                  update: disk,
+                )
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(26, 20, 26, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              isTools ? 'Инструменты' : 'Очистка проектов',
+                              style: heading,
+                            ),
+                          ),
+                          if (hasReport) ...[
+                            TextButton.icon(
+                              onPressed: busy ? null : () => refresh(true),
+                              icon: const Icon(Icons.folder_open),
+                              label: const Text('Другая папка'),
+                            ),
+                            IconButton(
+                              tooltip: 'Повторить проверку',
+                              onPressed: busy ? null : () => refresh(),
+                              icon: const Icon(Icons.refresh),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (hasReport)
+                        Tooltip(
+                          message: root!,
+                          child: Text(
+                            root!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: muted),
+                          ),
+                        ),
+                      if (busy || !hasReport)
+                        Expanded(child: empty())
+                      else if (isTools)
+                        Expanded(child: ToolsView(inventoryData!, reveal))
+                      else
+                        ...projects(),
+                    ],
+                  ),
+                ),
+        ),
+      ],
+    ),
+  );
+  List<Widget> projects() {
     final visible = items
         .where((e) => filter == null || e.kind == filter)
         .toList();
-    return Scaffold(
-      body: Row(
+    final eligible = visible.where((e) => e.blocked == null);
+    return [
+      const SizedBox(height: 14),
+      Text(
+        'Доступно для выбора ${size(sum(eligible))}   ·   Проверено проектов — ${report!.projects}',
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      if (report!.skipped > 0)
+        Text(
+          'Пропущено при чтении — ${report!.skipped}',
+          style: const TextStyle(color: Color(0xff944209)),
+        ),
+      Wrap(
+        spacing: 6,
         children: [
-          sidebar(),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(30, 26, 30, 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          filter?.label ?? 'Очистка проектов',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -.7,
+          for (final k in <Kind?>[null, ...Kind.values])
+            ChoiceChip(
+              showCheckmark: false,
+              selected: filter == k,
+              onSelected: (_) => setState(() => filter = k),
+              label: Text(k?.label ?? 'Все'),
+            ),
+        ],
+      ),
+      Expanded(
+        child: visible.isEmpty
+            ? empty()
+            : ListView.separated(
+                itemCount: visible.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final e = visible[i];
+                  void toggle(bool? value) => setState(() {
+                    if (value == true) {
+                      selected.add(e);
+                    } else {
+                      selected.remove(e);
+                    }
+                  });
+                  return InkWell(
+                    onTap: e.blocked == null
+                        ? () => toggle(!selected.contains(e))
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      child: Row(
+                        children: [
+                          Checkbox(
+                            value: selected.contains(e),
+                            onChanged: e.blocked == null ? toggle : null,
                           ),
-                        ),
-                      ),
-                      if (root != null) ...[
-                        TextButton.icon(
-                          onPressed: busy ? null : () => refresh(true),
-                          icon: const Icon(Icons.folder_open),
-                          label: const Text('Другая папка'),
-                        ),
-                        IconButton(
-                          tooltip: 'Повторить проверку',
-                          onPressed: busy ? null : () => refresh(),
-                          icon: const Icon(Icons.refresh),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  if (root != null)
-                    Tooltip(
-                      message: root!,
-                      child: Text(
-                        root!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: muted),
-                      ),
-                    ),
-                  if (report != null) ...[
-                    const SizedBox(height: 20),
-                    Text(
-                      'Найдено ${size(sum(visible))}   ·   Проектов проверено ${report!.projects}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    if (report!.skipped > 0)
-                      Text(
-                        'Недоступных путей — ${report!.skipped}',
-                        style: const TextStyle(color: Colors.deepOrange),
-                      ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (busy) const LinearProgressIndicator(),
-                  Expanded(
-                    child: visible.isEmpty || busy
-                        ? empty()
-                        : ListView.separated(
-                            itemCount: visible.length,
-                            separatorBuilder: (_, _) =>
-                                const Divider(height: 1),
-                            itemBuilder: (_, i) {
-                              final e = visible[i];
-                              void toggle(bool? value) => setState(() {
-                                if (value == true) {
-                                  selected.add(e);
-                                } else {
-                                  selected.remove(e);
-                                }
-                              });
-                              return InkWell(
-                                onTap: () => toggle(!selected.contains(e)),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 13,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Checkbox(
-                                        value: selected.contains(e),
-                                        onChanged: toggle,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              e.name,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 16,
-                                              ),
-                                            ),
-                                            Tooltip(
-                                              message: e.path,
-                                              child: Text(
-                                                e.key,
-                                                style: const TextStyle(
-                                                  color: blue,
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              e.kind.info,
-                                              style: const TextStyle(
-                                                color: muted,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        size(e.bytes),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Показать в Finder',
-                                        onPressed: () async {
-                                          if (!await widget.storage.reveal(e)) {
-                                            message('Объект недоступен');
-                                          }
-                                        },
-                                        icon: const Icon(
-                                          Icons.folder_open_outlined,
-                                          size: 20,
-                                        ),
-                                      ),
-                                    ],
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  e.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
                                   ),
                                 ),
-                              );
-                            },
+                                Tooltip(
+                                  message: e.path,
+                                  child: Text(
+                                    e.key,
+                                    style: const TextStyle(
+                                      color: blue,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  e.blocked ?? e.kind.info,
+                                  style: TextStyle(
+                                    color: e.blocked == null
+                                        ? muted
+                                        : const Color(0xff944209),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                  ),
-                  const Divider(),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          selected.isEmpty
-                              ? 'Ничего не выбрано'
-                              : 'Всего выбрано ${selected.length}  ·  ${size(sum(selected))}',
-                          style: const TextStyle(color: muted),
-                        ),
+                          const SizedBox(width: 12),
+                          Text(
+                            size(e.bytes),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          IconButton(
+                            tooltip: 'Показать в Finder',
+                            onPressed: () => reveal(e.path),
+                            icon: const Icon(
+                              Icons.folder_open_outlined,
+                              size: 20,
+                            ),
+                          ),
+                        ],
                       ),
-                      if (selected.isNotEmpty)
-                        TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => setState(selected.clear),
-                          child: const Text('Сбросить'),
-                        ),
-                      FilledButton.icon(
-                        onPressed: busy || selected.isEmpty ? null : clean,
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('В Корзину'),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  );
+                },
               ),
+      ),
+      const Divider(),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              selected.isEmpty
+                  ? 'Ничего не выбрано'
+                  : 'Во всех фильтрах ${selected.length}  ·  ${size(sum(selected))}',
+              style: const TextStyle(color: muted),
             ),
+          ),
+          if (selected.isNotEmpty)
+            TextButton(
+              onPressed: () => setState(selected.clear),
+              child: const Text('Сбросить'),
+            ),
+          FilledButton.icon(
+            onPressed: selected.isEmpty ? null : clean,
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('В Корзину'),
           ),
         ],
       ),
-    );
+    ];
   }
 }
